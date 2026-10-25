@@ -4,7 +4,9 @@
   const api = globalThis.Post2md;
   const TWEET = '[data-testid="tweet"]';
   let status;
+  let statusTimer;
   function feedback(message) {
+    clearTimeout(statusTimer);
     if (!status?.isConnected) {
       status = document.createElement('div');
       status.setAttribute('data-post2md', 'status');
@@ -13,6 +15,11 @@
       document.body.append(status);
     }
     status.textContent = message;
+    statusTimer = setTimeout(() => {
+      status?.remove();
+      status = null;
+      statusTimer = null;
+    }, 4000);
   }
   function download(record) {
     const blob = new Blob([api.serialize(record)], { type: 'text/markdown;charset=utf-8' });
@@ -47,7 +54,22 @@
     const button = document.createElement('button');
     button.type = 'button';
     button.setAttribute('data-post2md', kind);
-    button.textContent = 'Download Markdown';
+    button.setAttribute('aria-label', 'Download Markdown');
+    button.setAttribute('title', 'Download Markdown');
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const icon = document.createElementNS(svgNS, 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.setAttribute('focusable', 'false');
+    icon.setAttribute('fill', 'none');
+    icon.setAttribute('stroke', 'currentColor');
+    icon.setAttribute('stroke-width', '1.75');
+    icon.setAttribute('stroke-linecap', 'round');
+    icon.setAttribute('stroke-linejoin', 'round');
+    const path = document.createElementNS(svgNS, 'path');
+    path.setAttribute('d', 'M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4');
+    icon.append(path);
+    button.append(icon);
     button.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();

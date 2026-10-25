@@ -1,17 +1,34 @@
 button[data-post2md] {
-  font: 500 12px/1.3 system-ui, sans-serif;
-  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  color: #536471;
   background: transparent;
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 4px 8px;
-  margin: 4px;
+  border: 0;
+  border-radius: 50%;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding: 6px;
+  margin: 0 2px;
   cursor: pointer;
+  vertical-align: middle;
 }
-button[data-post2md]:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
-button[data-post2md]:focus-visible { outline: 2px solid #1d9bf0; outline-offset: 3px; }
+button[data-post2md] svg { inline-size: 20px; block-size: 20px; flex: none; pointer-events: none; }
+button[data-post2md]:hover { color: #1d9bf0; background: rgb(29 155 240 / 10%); }
+button[data-post2md]:focus-visible { outline: 2px solid #1d9bf0; outline-offset: 2px; }
+@media (prefers-color-scheme: dark) {
+  button[data-post2md] { color: #a0aab2; }
+  button[data-post2md]:hover { color: #1d9bf0; }
+}
+@media (pointer: coarse) {
+  button[data-post2md] { min-inline-size: 40px; min-block-size: 40px; }
+}
+@media (forced-colors: active) {
+  button[data-post2md] { color: ButtonText; }
+  button[data-post2md]:focus-visible { outline-color: Highlight; }
+}
 [data-post2md="status"] {
   position: fixed;
   bottom: 16px;

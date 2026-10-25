@@ -10,15 +10,15 @@ The original project proposal is preserved in [docs/VISION.md](docs/VISION.md). 
 2. Open `chrome://extensions` in Chrome.
 3. Enable **Developer mode**.
 4. Choose **Load unpacked** and select the repository's **`extension` directory** (not the repository root).
-5. Reload any open X tabs. A **Download Markdown** button appears in supported posts' action areas and opened standalone Articles.
+5. Reload any open X tabs. A small **download arrow** appears in supported posts' action areas and opened standalone Articles. Hover it for the **Download Markdown** tooltip.
 
 After updating the files, reload the extension on `chrome://extensions`, then reload X again. This is also required when updating to the opened-Article extraction fix; an already injected button still uses the old scripts until the X tab reloads.
 
 ## Use
 
-- There is one **Download Markdown** button per supported post or standalone Article. No separate thread button or mode selection is needed.
+- There is one discreet **download-arrow icon** per supported post or standalone Article, with no visible text or outlined pill. Its tooltip and accessible name are **Download Markdown**; Tab to it and press Enter or Space to activate it. No separate thread button or mode selection is needed.
 - On click, the extension automatically prioritizes the full opened **Article**, then a reliably connected **loaded thread** on the selected status detail, otherwise the **individual post**. Threads include same-author posts only when explicit reply ancestry connects them; ambiguous or single-post cases fall back to the individual post. Load more connected replies and click the same button again to include them.
-- Downloads use the title as a sanitized `.md` filename. The local status message means a browser download was **requested**, not proof that a file was saved. Check Chrome's downloads and any save prompt.
+- Downloads use the title as a sanitized `.md` filename. Success and error status messages disappear automatically after **4 seconds**; a new message restarts that timer. A success message means a browser download was **requested**, not proof that a file was saved. Check Chrome's downloads and any save prompt.
 
 ## Output and limits
 

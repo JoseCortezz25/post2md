@@ -10,18 +10,32 @@ const article = '<section data-testid="twitterArticleReadView"><h1>Rich article<
 function browser(html = post(), path = '/alice/status/10') {
   const { window } = parseHTML(`<html><body><main data-testid="primaryColumn">${html}</main></body></html>`);
   const downloads = [], blobs = [], revoked = [], timers = [];
+  let nextTimerId = 0;
   const location = { href: `https://x.com${path}` };
   const URLStub = class extends URL {};
   URLStub.createObjectURL = blob => { blobs.push(blob); return 'blob:test'; };
   URLStub.revokeObjectURL = url => revoked.push(url);
   const context = vm.createContext({ document: window.document, location, URL: URLStub, Blob,
-    MutationObserver: window.MutationObserver, setTimeout(fn, delay) { timers.push({ fn, delay }); return timers.length; }, clearTimeout() {} });
+    MutationObserver: window.MutationObserver,
+    setTimeout(fn, delay) { const id = ++nextTimerId; timers.push({ id, fn, delay }); return id; },
+    clearTimeout(id) { const index = timers.findIndex(timer => timer.id === id); if (index !== -1) timers.splice(index, 1); } });
   window.document.addEventListener('click', event => {
     if (event.target.matches('a[download]')) { downloads.push({ filename: event.target.getAttribute('download'), href: event.target.href }); event.preventDefault(); }
   });
   for (const name of ['markdown', 'extract', 'content']) vm.runInContext(fs.readFileSync(`extension/${name}.js`, 'utf8'), context);
   return { document: window.document, window, downloads, blobs, revoked, location, URLStub,
     async flush() { await new Promise(resolve => setImmediate(resolve)); const pending = timers.splice(0); for (const timer of pending) if (timer.delay < 1000) timer.fn(); else timers.push(timer); await new Promise(resolve => setImmediate(resolve)); },
+    advance(ms) {
+      while (timers.some(timer => timer.delay <= ms)) {
+        const next = Math.min(...timers.map(timer => timer.delay));
+        for (const timer of timers) timer.delay -= next;
+        ms -= next;
+        const due = timers.filter(timer => timer.delay === 0);
+        for (const timer of due) timers.splice(timers.indexOf(timer), 1);
+        for (const timer of due) timer.fn();
+      }
+      for (const timer of timers) timer.delay -= ms;
+    },
     cleanup() { for (const timer of timers.splice(0)) timer.fn(); } };
 }
 function click(b, button) {
@@ -31,10 +45,68 @@ function click(b, button) {
 }
 const buttons = b => [...b.document.querySelectorAll('button[data-post2md]')];
 
+test('success and error toasts disappear after four seconds without changing downloads', () => {
+  for (const failure of [false, true]) {
+    const b = browser();
+    if (failure) b.document.querySelector('time').parentElement.setAttribute('href', '/invalid');
+    click(b, buttons(b)[0]);
+    const toast = b.document.querySelector('[data-post2md="status"]');
+    assert.ok(toast);
+    assert.equal(toast.getAttribute('role'), 'status');
+    assert.equal(toast.getAttribute('aria-live'), 'polite');
+    assert.match(toast.textContent, failure ? /Could not request/ : /download requested/);
+    assert.equal(b.downloads.length, failure ? 0 : 1);
+    b.advance(3999);
+    assert.equal(toast.isConnected, true);
+    b.advance(1);
+    assert.equal(Boolean(b.document.querySelector('[data-post2md="status"]')), false);
+    assert.deepEqual(b.revoked, [], 'toast expiry must not revoke the download URL early');
+    assert.equal(b.downloads.length, failure ? 0 : 1);
+    b.cleanup();
+  }
+});
+
+test('a new toast restarts the timeout and can appear again after dismissal', () => {
+  const b = browser();
+  click(b, buttons(b)[0]);
+  b.advance(3000);
+  click(b, buttons(b)[0]);
+  assert.equal(b.document.querySelectorAll('[data-post2md="status"]').length, 1);
+  b.advance(1000);
+  assert.ok(b.document.querySelector('[data-post2md="status"]'));
+  b.advance(2999);
+  assert.ok(b.document.querySelector('[data-post2md="status"]'));
+  b.advance(1);
+  assert.equal(Boolean(b.document.querySelector('[data-post2md="status"]')), false);
+  click(b, buttons(b)[0]);
+  assert.equal(b.document.querySelectorAll('[data-post2md="status"]').length, 1);
+  assert.equal(b.downloads.length, 3);
+  b.advance(4000);
+  assert.equal(Boolean(b.document.querySelector('[data-post2md="status"]')), false);
+  b.cleanup();
+});
+
+test('download control is an accessible icon without visible text and SVG clicks still export', async () => {
+  const b = browser();
+  const button = buttons(b)[0];
+  assert.equal(button.getAttribute('aria-label'), 'Download Markdown');
+  assert.equal(button.getAttribute('title'), 'Download Markdown');
+  assert.equal(button.textContent, '');
+  const icon = button.querySelector('svg');
+  assert.ok(icon);
+  assert.equal(icon.namespaceURI, 'http://www.w3.org/2000/svg');
+  assert.equal(icon.getAttribute('aria-hidden'), 'true');
+  assert.equal(icon.getAttribute('focusable'), 'false');
+  click(b, icon.querySelector('path'));
+  assert.equal(b.downloads.length, 1);
+  assert.match(await b.blobs[0].text(), /Hello world/);
+  b.cleanup();
+});
+
 test('post button requests a Markdown download and delays URL cleanup', async () => {
   const b = browser();
   assert.equal(buttons(b).length, 1, 'one automatic download button per post');
-  const button = buttons(b).find(node => node.textContent === 'Download Markdown');
+  const button = buttons(b).find(node => node.getAttribute('aria-label') === 'Download Markdown');
   assert.ok(button);
   assert.equal(button.parentElement.getAttribute('role'), 'group');
   assert.equal(button.closest('a'), null);
@@ -55,7 +127,7 @@ test('post button requests a Markdown download and delays URL cleanup', async ()
 test('download preserves literal tweetText line breaks and blank paragraphs', async () => {
   const b = browser();
   b.document.querySelector('[data-testid="tweetText"]').textContent = 'First line\nSecond line\n\nNext paragraph';
-  click(b, buttons(b).find(node => node.textContent === 'Download Markdown'));
+  click(b, buttons(b).find(node => node.getAttribute('aria-label') === 'Download Markdown'));
   const markdown = await b.blobs[0].text();
   assert.ok(markdown.endsWith('First line  \nSecond line\n\nNext paragraph\n'), markdown);
   b.cleanup();
@@ -64,7 +136,7 @@ test('download preserves literal tweetText line breaks and blank paragraphs', as
 test('loaded thread exports connected records with source metadata, not unrelated posts', async () => {
   const b = browser(post() + post('11', 'Second post', '10') + post('99', 'Unrelated'));
   assert.equal(buttons(b).length, 3, 'one button per loaded post, no separate thread action');
-  click(b, buttons(b).find(node => node.textContent === 'Download Markdown'));
+  click(b, buttons(b).find(node => node.getAttribute('aria-label') === 'Download Markdown'));
   assert.equal(b.downloads.length, 1);
   const text = await b.blobs[0].text();
   assert.match(text, /title: "Hello world/);
@@ -99,7 +171,7 @@ test('automatic download falls back to a post and detects a thread loaded later'
 test('observer handles new posts and recycled identities without duplicates', async () => {
   const b = browser();
   const tweet = b.document.querySelector('[data-testid="tweet"]');
-  const button = buttons(b).find(node => node.textContent === 'Download Markdown');
+  const button = buttons(b).find(node => node.getAttribute('aria-label') === 'Download Markdown');
   tweet.querySelector('a').setAttribute('href', '/alice/status/20');
   tweet.querySelector('[data-testid="tweetText"]').textContent = 'Recycled content';
   b.location.href = 'https://x.com/home';
@@ -140,7 +212,7 @@ test('article body wrapper works without a read view and previews do not get con
 
 test('extraction and download failures are local, clean up and allow retries', () => {
   const b = browser();
-  const button = buttons(b).find(node => node.textContent === 'Download Markdown');
+  const button = buttons(b).find(node => node.getAttribute('aria-label') === 'Download Markdown');
   const time = b.document.querySelector('time');
   time.parentElement.setAttribute('href', '/not-a-post');
   click(b, button);
@@ -181,7 +253,7 @@ test('S5 supplied opened Article downloads owning Markdown through its DOM butto
   const b = browser(html, '/0xMovez/status/2109604520770548146');
   const view = b.document.querySelector('[data-testid="twitterArticleReadView"]');
   const button = [...view.querySelectorAll('button[data-post2md]')].find(node =>
-    node.textContent === 'Download Markdown' && node.closest('[data-testid="tweet"]') === view.parentElement);
+    node.getAttribute('aria-label') === 'Download Markdown' && node.closest('[data-testid="tweet"]') === view.parentElement);
   assert.ok(button, 'the opened Article must receive a live download control');
   click(b, button);
   const status = b.document.querySelector('[role="status"]')?.textContent;
@@ -213,7 +285,7 @@ test('S5 native timestamp anchors select the owning loaded thread without quote 
   const native = html => html.replaceAll('<a href=', '<a role="link" href=');
   const b = browser(native(post() + post('11', 'Second post', '10') + post('99', 'Unrelated')));
   assert.equal(buttons(b).length, 3);
-  const button = buttons(b).find(node => node.textContent === 'Download Markdown');
+  const button = buttons(b).find(node => node.getAttribute('aria-label') === 'Download Markdown');
   click(b, button);
   assert.equal(b.blobs.length, 1);
   assert.equal(b.downloads.length, 1);
@@ -225,7 +297,7 @@ test('S5 native timestamp anchors select the owning loaded thread without quote 
   for (const attrs of ['role="link"', 'data-testid="quoteTweet"', 'data-testid="quotedTweet"', 'data-testid="card.wrapper"']) {
     const quoted = browser(`<article data-testid="tweet"><div ${attrs}><a role="link" href="/alice/status/10"><time>Quoted date</time></a></div><div data-testid="tweetText">No owning timestamp</div><div role="group"></div></article>`);
     assert.equal(buttons(quoted).filter(node => node.textContent === 'Download loaded thread').length, 0, attrs);
-    const button = buttons(quoted).find(node => node.textContent === 'Download Markdown');
+    const button = buttons(quoted).find(node => node.getAttribute('aria-label') === 'Download Markdown');
     assert.ok(button);
     click(quoted, button);
     assert.equal(quoted.blobs.length, 0, attrs);
