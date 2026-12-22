@@ -1,13 +1,25 @@
 {
   "name": "post2md",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Local Markdown export for X Articles, posts and loaded threads",
+  "description": "Save, copy and download X posts and Articles as Markdown. Local-only.",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
     "check": "node --check extension/markdown.js && node --check extension/extract.js && node --check extension/content.js"
   },
+  "dependencies": {
+    "@fontsource-variable/schibsted-grotesk": "^5.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
   "devDependencies": {
-    "linkedom": "0.18.12"
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@wxt-dev/module-react": "^1.2.2",
+    "linkedom": "^0.18.15",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wxt": "^0.21.5"
   }
 }
