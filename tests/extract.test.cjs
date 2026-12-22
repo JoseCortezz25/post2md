@@ -227,3 +227,56 @@ test('article body variants and direct auto title work, including a status read 
   assert.equal(extractArticle(document.querySelector('article'), 'https://x.com/Alice/status/123').url, 'https://x.com/Alice/status/123');
   assert.equal(extractArticle(dom('<div data-testid="twitterArticleReadView"><h1>Loading</h1></div>'), 'https://x.com/i/article/456'), null);
 });
+
+test('current X posts are plain articles with script timestamps and dir=auto text', () => {
+  const document = dom(fs.readFileSync('tests/fixtures/new-x-post.html', 'utf8'));
+  const before = document.body.innerHTML;
+  const record = extractPost(document.querySelector('article'), 'https://x.com/alice/status/10?ref=source');
+  assert.deepEqual({ id: record.id, author: record.author, url: record.url, publishedAt: record.publishedAt }, {
+    id: '10', author: 'alice', url: 'https://x.com/alice/status/10', publishedAt: '2025-12-06T05:46:40.000Z'
+  });
+  assert.equal(record.title, 'Hello new world');
+  assert.equal(record.content.textContent, 'Hello new world');
+  assert.equal(record.content.querySelector('img'), null, 'avatars must not become exported media');
+  assert.equal(document.body.innerHTML, before);
+  assert.equal(extractPost(dom('<article><div data-post-avatar="true"></div></article>').querySelector('article'), 'https://x.com/home'), null);
+});
+
+test('current X posts keep quoted frames as content but never as their identity', () => {
+  const document = dom(fs.readFileSync('tests/fixtures/new-x-post.html', 'utf8'));
+  const quote = `<div data-slot="embedded-tweet-frame" role="link" tabindex="0"><a href="/bob/status/99" tabindex="-1"></a>
+    <article><div><div data-post-avatar="true"><img alt="@bob" src="https://pbs.twimg.com/profile_images/2/bob_normal.jpg"></div>
+    <a href="/bob/status/99">9h</a></div><div dir="auto">Quoted words</div>
+    <div role="group"><div data-engagement-action="like"><button>9</button></div></div></article></div>`;
+  document.querySelector('[role="group"]').parentElement.insertAdjacentHTML('beforebegin', quote);
+  const record = extractPost(document.querySelector('article'), 'https://x.com/alice/status/10');
+  assert.equal(record.id, '10');
+  const markdown = serialize(record);
+  assert.match(markdown, /Quoted words/);
+  assert.match(markdown, /\[9h\]\(https:\/\/x\.com\/bob\/status\/99\)/);
+  assert.doesNotMatch(markdown, /profile_images|bob_normal/);
+  const missing = dom(`<article><div data-slot="embedded-tweet-frame" role="link" tabindex="0"><a href="/bob/status/99"></a><article><div dir="auto">Quoted</div></article></div></article>`);
+  assert.equal(extractPost(missing.querySelector('article'), 'https://x.com/home'), null);
+});
+
+test('current X Article pages expose cover, title, byline and body hooks', () => {
+  const document = dom(fs.readFileSync('tests/fixtures/new-x-article.html', 'utf8'));
+  const before = document.body.innerHTML;
+  const record = extractArticle(document, 'https://x.com/alice/article/42?ref=feed');
+  assert.deepEqual({ id: record.id, author: record.author, url: record.url, publishedAt: record.publishedAt, title: record.title }, {
+    id: '42', author: 'alice', url: 'https://x.com/alice/article/42', publishedAt: '2025-12-06T05:46:40.000Z', title: 'Modern article'
+  });
+  const markdown = serialize(record);
+  assert.match(markdown, /^# Modern article$/m);
+  assert.match(markdown, /url: "https:\/\/x\.com\/alice\/article\/42"/);
+  assert.match(markdown, /## Section/);
+  assert.match(markdown, /\*\*bold\*\*/);
+  assert.match(markdown, /!\[Article cover image\]\(https:\/\/pbs\.twimg\.com\/media\/cover\.jpg\)/);
+  assert.match(markdown, /!\[Photo\]\(https:\/\/example\.com\/photo\.png\)/);
+  assert.equal(markdown.match(/Article cover image/g)?.length, 1);
+  assert.doesNotMatch(markdown, /profile_images|avatar_normal|x-article-body/);
+  assert.equal(document.body.innerHTML, before);
+  const inline = dom(`<article><div dir="auto">Post text</div>${fs.readFileSync('tests/fixtures/new-x-article.html', 'utf8')}</article>`);
+  assert.equal(extractArticle(inline.querySelector('article'), 'https://x.com/alice/status/10'), null);
+  assert.equal(extractArticle(dom('<div data-article-part="body"><style>.x{}</style></div>'), 'https://x.com/alice/article/42'), null);
+});

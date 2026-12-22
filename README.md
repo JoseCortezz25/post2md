@@ -10,13 +10,13 @@ The original project proposal is preserved in [docs/VISION.md](docs/VISION.md). 
 2. Open `chrome://extensions` in Chrome.
 3. Enable **Developer mode**.
 4. Choose **Load unpacked** and select the repository's **`extension` directory** (not the repository root).
-5. Reload any open X tabs. A small **download arrow** appears in supported posts' action areas and opened standalone Articles. Hover it for the **Download Markdown** tooltip.
+5. Reload any open X tabs. In the current X redesign, open a post's **⋯ (More)** menu and choose **Download Markdown**. On full Article pages, a small **download arrow** appears in the Article byline. Legacy post layouts keep the discreet arrow in the action area.
 
 After updating the files, reload the extension on `chrome://extensions`, then reload X again. This is also required when updating to the opened-Article extraction fix; an already injected button still uses the old scripts until the X tab reloads.
 
 ## Use
 
-- There is one discreet **download-arrow icon** per supported post or standalone Article, with no visible text or outlined pill. Its tooltip and accessible name are **Download Markdown**; Tab to it and press Enter or Space to activate it. No separate thread button or mode selection is needed.
+- There is one download action per supported post or standalone Article, with no separate thread button or mode selection. In the current redesign it is the **Download Markdown** item inside the post's **⋯ (More)** menu (the menu also contains Unfollow, Mute, Block, Embed post and similar actions). On full Article pages it is a discreet **download-arrow icon** in the byline, with the accessible name **Download Markdown**; Tab to it and press Enter or Space to activate it. Legacy layouts keep the arrow in the action area.
 - On click, the extension automatically prioritizes the full opened **Article**, then a reliably connected **loaded thread** on the selected status detail, otherwise the **individual post**. Threads include same-author posts only when explicit reply ancestry connects them; ambiguous or single-post cases fall back to the individual post. Load more connected replies and click the same button again to include them.
 - Downloads use the title as a sanitized `.md` filename. Success and error status messages disappear automatically after **4 seconds**; a new message restarts that timer. A success message means a browser download was **requested**, not proof that a file was saved. Check Chrome's downloads and any save prompt.
 
@@ -44,7 +44,8 @@ Honest limits:
 
 - Only content currently present in the DOM is exported. This does not fetch or scroll to load a whole thread.
 - Articles must be **opened in full**, not just shown as preview cards.
-- Strict ancestry can yield only the selected post. Some layouts may have no usable download action area.
+- Strict ancestry can yield only the selected post. The current redesign no longer exposes explicit reply ancestry in the DOM, so a conversation usually exports the selected post instead of a guessed thread.
+- Some layouts may have no usable download action area.
 - Images, video and other media are **remote links**, not binary downloads or offline copies. Expiring/protected media URLs may stop working.
 - Authentication, private accounts, restricted or deleted content are not bypassed.
 - X selectors are fragile and may change. The fixtures and tests are not live authenticated X verification; signed-in browser compatibility remains unverified.
@@ -68,5 +69,7 @@ npm run check
 Tests use Node's test runner and linkedom. The content-script integration suite loads the real classic scripts in a VM with simulated X location and browser download/timer boundaries. It interacts with DOM buttons and checks files, metadata, retry feedback and dynamic/recycled content.
 
 `tests/fixtures/opened-article.html` contains reduced user-supplied structural fragments, not the full capture or a live-X snapshot. Its regression covers native timestamp anchors, a nested Article title, linked cover/media and a DraftJS body with embedded posts. Embedded posts and preview cards must not supply the owning Article's identity, title or publication time.
+
+`tests/fixtures/new-x-post.html`, `new-x-article.html` and `new-x-menu.html` are minimized fragments of the current redesign captured from public logged-out X pages: plain `<article>` posts, `data-slot` menu items, `data-article-part` Article hooks and inline-script timestamps. They cover the redesigned menu entry, Article byline control, quoted frames and the removal of avatars/Tailwind styles from exports. They are fixtures, not authenticated live-X proof.
 
 For a manual local demo, serve this repository root with any static HTTP server and open `http://localhost:<port>/tests/fixtures/demo.html`. The fixture loads scripts directly from `../../extension/`; no build is needed. Its demo-only adapter supplies an X `pageURL` to extractors while `history.replaceState` keeps the real origin localhost. It changes the path to `/alice/status/10`; revisit the original fixture URL to reload. This does not expand the production host allowlist. Remote media URLs in the fixture are illustrative, not bundled assets. This demo is not evidence of authenticated live X behavior.

@@ -322,3 +322,53 @@ test('manifest is least privilege and loads classic scripts in contract order', 
   assert.deepEqual([...script.matches].sort(), ['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com'].map(host => `https://${host}/*`).sort());
   for (const path of [...script.js, ...script.css]) assert.ok(fs.existsSync(`extension/${path}`));
 });
+
+test('current X posts expose one download entry inside the More menu', async () => {
+  const html = fs.readFileSync('tests/fixtures/new-x-post.html', 'utf8');
+  const menu = fs.readFileSync('tests/fixtures/new-x-menu.html', 'utf8');
+  const b = browser(html, '/alice/status/10');
+  assert.equal(buttons(b).length, 0, 'the redesign hides post actions behind the menu');
+  b.document.body.insertAdjacentHTML('beforeend', menu);
+  await b.flush();
+  assert.equal(b.document.querySelector('[data-post2md="menu"]'), null, 'a closed menu gets no entry');
+  const trigger = b.document.querySelector('[aria-label="More"]');
+  trigger.setAttribute('aria-expanded', 'true');
+  await b.flush(); await b.flush();
+  const item = b.document.querySelector('[data-post2md="menu"]');
+  assert.ok(item, 'the expanded More menu receives the download entry');
+  assert.equal(item.getAttribute('role'), 'menuitem');
+  assert.equal(item.getAttribute('data-slot'), 'xds-menu-item');
+  assert.equal(item.textContent, 'Download Markdown');
+  assert.ok(item.querySelector('svg'));
+  assert.equal(b.document.querySelectorAll('[data-post2md="menu"]').length, 1);
+  click(b, item);
+  assert.equal(b.downloads.length, 1);
+  const text = await b.blobs[0].text();
+  assert.match(text, /Hello new world/);
+  assert.match(text, /url: "https:\/\/x.com\/alice\/status\/10"/);
+  assert.match(text, /Author: @alice/);
+  assert.ok(text.includes('Published: 2025\\-12\\-06T05:46:40\\.000Z'), text);
+  await b.flush(); await b.flush();
+  assert.equal(b.document.querySelectorAll('[data-post2md="menu"]').length, 1, 'no duplicate entries after mutations');
+  b.cleanup();
+});
+
+test('current X Article pages receive one control in the byline and export the article', async () => {
+  const b = browser(fs.readFileSync('tests/fixtures/new-x-article.html', 'utf8'), '/alice/article/42');
+  assert.equal(buttons(b).length, 1);
+  assert.equal(buttons(b)[0].getAttribute('aria-label'), 'Download Markdown');
+  assert.equal(buttons(b)[0].closest('[data-article-part="byline"]') !== null, true);
+  click(b, buttons(b)[0]);
+  assert.equal(b.downloads.length, 1);
+  const text = await b.blobs[0].text();
+  assert.match(text, /title: "Modern article"/);
+  assert.match(text, /url: "https:\/\/x.com\/alice\/article\/42"/);
+  assert.match(text, /## Section/);
+  assert.match(text, /\*\*bold\*\*/);
+  assert.match(text, /Author: @alice/);
+  assert.ok(text.includes('Published: 2025\\-12\\-06T05:46:40\\.000Z'), text);
+  b.location.href = 'https://x.com/home';
+  await b.flush();
+  assert.equal(buttons(b).length, 0);
+  b.cleanup();
+});

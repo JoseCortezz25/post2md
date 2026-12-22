@@ -1,11 +1,13 @@
 /* DOM-only extraction. No fetching, conversion, or mutation of the live page. */
 (function (scope) {
   'use strict';
-  const TWEET = '[data-testid="tweet"]';
+  const LEGACY_TWEET = '[data-testid="tweet"]';
+  const TWEET = `${LEGACY_TWEET}, article:not([data-testid])`;
+  const EMBED = '[data-slot="embedded-tweet-frame"]';
   // Native anchors (timestamps and linked media) are not quote containers.
-  const QUOTE = '[data-testid="quoteTweet"], [data-testid="quotedTweet"], [role="link"]:not(a)';
+  const QUOTE = `${EMBED}, [data-testid="quoteTweet"], [data-testid="quotedTweet"], [role="link"]:not(a)`;
   const CARD = '[data-testid="card.wrapper"]';
-  const UI = '[role="group"], button, [data-testid="Tweet-User-Avatar"], [data-testid="UserAvatar-Container"], [data-testid="socialContext"], [data-testid="placementTracking"], [data-post2md]';
+  const UI = `[role="group"], button, [data-testid="Tweet-User-Avatar"], [data-testid="UserAvatar-Container"], [data-post-avatar], [data-testid="socialContext"], [data-testid="placementTracking"], [data-post2md]`;
   const text = (element) => {
     const clone = element.cloneNode(true);
     for (const image of clone.querySelectorAll('img[alt]')) image.replaceWith(image.getAttribute('alt'));
@@ -30,6 +32,26 @@
     }
     return true;
   }
+  // The current X web client renders timestamps as text plus an inline script that
+  // formats the absolute time at runtime, so <time datetime> is no longer present.
+  function scriptPublished(scope) {
+    for (const script of scope.querySelectorAll('script')) {
+      if (script.closest(EMBED)) continue;
+      const match = script.textContent.match(/"timestamp":\s*(\d{10,})/);
+      if (!match) continue;
+      const date = new Date(Number(match[1]));
+      if (!Number.isNaN(date.getTime())) return date.toISOString();
+    }
+    return null;
+  }
+  function ownStatusLink(tweet, pageUrl) {
+    for (const anchor of tweet.querySelectorAll('a[href]')) {
+      if (!own(anchor, tweet) || anchor.closest(EMBED)) continue;
+      const result = identity(anchor.getAttribute('href'), pageUrl);
+      if (result) return result;
+    }
+    return null;
+  }
   function postIdentity(tweet, pageUrl) {
     for (const time of tweet.querySelectorAll('time')) {
       if (!own(time, tweet)) continue;
@@ -37,11 +59,12 @@
       const result = anchor && identity(anchor.getAttribute('href'), pageUrl);
       if (result) return { ...result, publishedAt: time.getAttribute('datetime') || null };
     }
-    return null;
+    const result = ownStatusLink(tweet, pageUrl);
+    return result ? { ...result, publishedAt: scriptPublished(tweet) } : null;
   }
   function cleanClone(element, pageUrl) {
     const clone = element.cloneNode(true);
-    for (const unwanted of clone.querySelectorAll(UI)) unwanted.remove();
+    for (const unwanted of clone.querySelectorAll(`${UI}, img[src*="/profile_images/"], img[srcset*="/profile_images/"]`)) unwanted.remove();
     // Resolve only against the explicit source page, never the document's baseURI.
     for (const node of [clone, ...clone.querySelectorAll('[href], [src], [poster]')]) {
       for (const attribute of ['href', 'src', 'poster']) {
@@ -58,29 +81,116 @@
     }
     return clone;
   }
+  // Current X posts keep the engagement bar in the last column child and the
+  // post text as a direct div[dir=auto] child of the header block.
+  function postGroup(tweet) {
+    return [...tweet.querySelectorAll('[role="group"]')].find((node) =>
+      node.closest(TWEET) === tweet && !node.closest(EMBED) && node.querySelector('[data-engagement-action]')) || null;
+  }
+  function postColumn(tweet) {
+    const group = postGroup(tweet);
+    return group?.parentElement?.parentElement || tweet.firstElementChild?.lastElementChild || null;
+  }
+  function postTextNode(tweet) {
+    const header = postColumn(tweet)?.firstElementChild;
+    return header ? [...header.children].find((node) =>
+      node.tagName === 'DIV' && node.getAttribute('dir') === 'auto') || null : null;
+  }
+  function modernContent(tweet, pageUrl) {
+    const content = tweet.ownerDocument.createElement('div');
+    const column = postColumn(tweet);
+    if (!column) return content;
+    const header = column.firstElementChild;
+    const textNode = header ? [...header.children].find((node) =>
+      node.tagName === 'DIV' && node.getAttribute('dir') === 'auto') || null : null;
+    const action = postGroup(tweet)?.parentElement || null;
+    const picked = [];
+    if (textNode) {
+      const clone = cleanClone(textNode, pageUrl);
+      // Preserve literal line breaks the way the Markdown serializer expects.
+      clone.setAttribute('data-post2md-text', '');
+      content.append(clone);
+      picked.push(textNode);
+    }
+    const seen = new Set();
+    const selector = `img, video, audio, iframe, ${EMBED}`;
+    for (const child of column.children) {
+      if (child === header || child === action) continue;
+      const nodes = child.matches?.(selector) ? [child] : [];
+      nodes.push(...child.querySelectorAll(selector));
+      for (const node of nodes) {
+        if (node.closest(EMBED) && !node.matches(EMBED)) continue;
+        if (node.matches('img') && node.closest('[data-post-avatar]')) continue;
+        if (node.closest('[role="group"]') || node.closest('[data-post2md]')) continue;
+        if (picked.some((parent) => parent.contains(node))) continue;
+        // A video exposes both its poster and a preview <img> for the same frame.
+        const media = node.matches('video') ? node.getAttribute('poster') : node.getAttribute('src');
+        if (media && seen.has(media.replace(/&amp;/g, '&'))) continue;
+        if (media) seen.add(media.replace(/&amp;/g, '&'));
+        picked.push(node);
+        content.append(cleanClone(node, pageUrl));
+      }
+    }
+    return content;
+  }
   function extractPost(element, pageUrl) {
     const tweet = element?.matches?.(TWEET) ? element : element?.closest?.(TWEET);
-    if (!tweet || tweet.closest('[data-testid="placementTracking"]')) return null;
+    if (!tweet || tweet.closest('[data-testid="placementTracking"]') || tweet.closest(EMBED)) return null;
     const meta = postIdentity(tweet, pageUrl);
     if (!meta) return null;
     const content = tweet.ownerDocument.createElement('div');
-    const selector = `[data-testid="tweetText"], [data-testid="tweetPhoto"], [data-testid="videoPlayer"], ${CARD}, ${QUOTE}`;
-    const picked = [];
-    for (const node of tweet.querySelectorAll(selector)) {
-      if (node.closest(TWEET) !== tweet || node.closest(UI)) continue;
-      if (node.matches('[role="link"]') && !node.querySelector('[data-testid="tweetText"]')) continue;
-      if (picked.some((parent) => parent.contains(node))) continue;
-      picked.push(node);
-      content.append(cleanClone(node, pageUrl));
+    let ownText;
+    if (tweet.matches(LEGACY_TWEET)) {
+      const selector = `[data-testid="tweetText"], [data-testid="tweetPhoto"], [data-testid="videoPlayer"], ${CARD}, ${QUOTE}`;
+      const picked = [];
+      for (const node of tweet.querySelectorAll(selector)) {
+        if (node.closest(TWEET) !== tweet || node.closest(UI)) continue;
+        if (node.matches('[role="link"]') && !node.querySelector('[data-testid="tweetText"]')) continue;
+        if (picked.some((parent) => parent.contains(node))) continue;
+        picked.push(node);
+        content.append(cleanClone(node, pageUrl));
+      }
+      ownText = [...tweet.querySelectorAll('[data-testid="tweetText"]')].find((node) => own(node, tweet));
+    } else {
+      ownText = postTextNode(tweet);
+      if (!ownText && !postColumn(tweet)) return null;
+      content.append(...modernContent(tweet, pageUrl).childNodes);
     }
     if (!content.childNodes.length) return null;
-    const ownText = [...tweet.querySelectorAll('[data-testid="tweetText"]')].find((node) => own(node, tweet));
     return { ...meta, title: ownText ? text(ownText).slice(0, 160) : `Post by @${meta.author}`, content };
   }
   const READ = '[data-testid="twitterArticleReadView"]';
   const BODY = '[data-testid="twitterArticleRichTextView"], [data-testid="articleBody"], [class*="longform-body"], [class*="longform-content"], [class*="longform-richText"], [data-block="true"]';
+  // Current X Articles expose data-article-part hooks on cover, title, byline and body.
+  function modernArticle(root, pageUrl) {
+    const pageArticle = identity(pageUrl, pageUrl, 'article');
+    const scopeOwner = root.nodeType === 1 ? root.closest?.(TWEET) || null : null;
+    const bodies = [...root.querySelectorAll('[data-article-part="body"]')]
+      .filter((node) => !node.closest(EMBED) && (!scopeOwner || node.closest(TWEET) === scopeOwner));
+    if (!bodies.length) return null;
+    const body = bodies[0];
+    const owner = scopeOwner || body.closest(TWEET);
+    const owned = (node) => !node.closest(EMBED) && (!owner || node.closest(TWEET) === owner);
+    const parts = [...root.querySelectorAll('[data-article-part="title"], [data-article-part="cover"]')].filter(owned);
+    const titleNode = parts.find((node) => node.getAttribute('data-article-part') === 'title');
+    const cover = parts.find((node) => node.getAttribute('data-article-part') === 'cover');
+    const meta = pageArticle || (owner && postIdentity(owner, pageUrl));
+    if (!meta) return null;
+    const clone = cleanClone(body, pageUrl);
+    // The redesign inlines a Tailwind stylesheet inside the body wrapper.
+    for (const junk of clone.querySelectorAll('script, style')) junk.remove();
+    const coverImage = cover?.querySelector('img');
+    if (!coverImage && !text(clone) && !clone.querySelector('img, video, audio, iframe')) return null;
+    const content = (root.ownerDocument || root).createElement('div');
+    if (coverImage) content.append(cleanClone(coverImage, pageUrl));
+    content.append(...clone.childNodes);
+    return { ...meta, publishedAt: meta.publishedAt || scriptPublished(root),
+      title: titleNode ? text(titleNode) : 'X Article', content };
+  }
   function extractArticle(root, pageUrl) {
     if (!root?.querySelector) return null;
+    const modern = modernArticle(root, pageUrl);
+    if (modern) return modern;
     const pageArticle = identity(pageUrl, pageUrl, 'article');
     const owner = root.closest?.(TWEET) || null;
     const excluded = `${UI}, ${QUOTE}, ${CARD}`;

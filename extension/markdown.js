@@ -44,7 +44,7 @@
   function render(node, codeBlocks) {
     if (node.nodeType === 3) {
       // X tweetText preserves literal newlines; ordinary HTML indentation does not.
-      if (node.parentElement?.closest('[data-testid="tweetText"]')) {
+      if (node.parentElement?.closest('[data-testid="tweetText"], [data-post2md-text]')) {
         return escape(node.nodeValue.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' '))
           .replace(/ *\n */g, '\n').replace(/\n+/g, lines => lines.length === 1 ? '  \n' : '\n\n');
       }
