@@ -1,0 +1,51 @@
+/* One grey that keeps contrast on X's white, dim and black themes, which do not follow the OS. */
+span[data-post2md] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  vertical-align: middle;
+}
+[data-post2md] button[data-action] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  margin: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 50%;
+  color: #71767b;
+  background: transparent;
+  cursor: pointer;
+}
+[data-post2md] button[data-action] svg { inline-size: 19px; block-size: 19px; pointer-events: none; }
+[data-post2md] button[data-action]:hover { color: #1d9bf0; background: rgb(29 155 240 / 10%); }
+[data-post2md] button[data-action]:focus-visible { outline: 2px solid #1d9bf0; outline-offset: -2px; }
+[data-post2md] [data-saved] svg { color: #d99a00; fill: currentColor; }
+[data-post2md="menu"] [data-action]:focus-visible { outline: 2px solid #1d9bf0; outline-offset: -2px; }
+@media (pointer: coarse) {
+  [data-post2md] button[data-action] { min-inline-size: 40px; min-block-size: 40px; }
+}
+[data-post2md="status"] {
+  position: fixed;
+  inset-block-end: 24px;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  box-sizing: border-box;
+  inline-size: max-content;
+  max-inline-size: min(420px, calc(100vw - 32px));
+  padding: 12px 18px;
+  border-radius: 12px;
+  background: #f0c95a;
+  color: #16202b;
+  font: 600 14px/1.4 system-ui, sans-serif;
+  z-index: 2147483647;
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  [data-post2md] button[data-action] { color: ButtonText; }
+  [data-post2md] [data-saved] svg { color: Highlight; }
+  [data-post2md="status"] { border: 1px solid; }
+}

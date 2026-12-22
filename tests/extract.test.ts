@@ -1,10 +1,10 @@
-const { test } = require('node:test');
-const vm = require('node:vm');
-const fs = require('node:fs');
-const assert = require('node:assert/strict');
-const { parseHTML } = require('linkedom');
-const { extractPost, extractArticle, extractThread } = require('../extension/extract.js');
-const { serialize } = require('../extension/markdown.js');
+// @ts-nocheck -- fixtures are parsed with linkedom, whose DOM types do not match lib.dom.
+import { test } from 'vitest';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { parseHTML } from 'linkedom';
+import { extractPost, extractArticle, extractThread } from '../src/core/extract';
+import { serialize } from '../src/core/markdown';
 const dom = (html) => parseHTML(`<html><body>${html}</body></html>`).document;
 const tweet = (id, author = 'Alice', extra = '', attrs = '') => `<article data-testid="tweet" ${attrs}>
   <div data-testid="Tweet-User-Avatar"><img src="avatar.jpg"></div>
@@ -201,12 +201,6 @@ test('S5 native anchors preserve explicitly connected loaded-thread extraction',
   assert.equal(document.body.innerHTML, before);
 });
 
-test('classic browser script extends the existing namespace without CommonJS', () => {
-  const context = { Post2md: { existing: true }, URL };
-  vm.runInNewContext(fs.readFileSync(require.resolve('../extension/extract.js'), 'utf8'), context);
-  assert.equal(context.Post2md.existing, true);
-  for (const name of ['extractPost', 'extractArticle', 'extractThread']) assert.equal(typeof context.Post2md[name], 'function');
-});
 
 test('standalone rich text can be extracted from a document on an article route', () => {
   const document = dom('<h1>Article</h1><div data-testid="twitterArticleRichTextView"><p>Loaded body</p></div>');
@@ -226,4 +220,72 @@ test('article body variants and direct auto title work, including a status read 
   const document = dom(tweet('123', 'Alice', '<div data-testid="twitterArticleReadView"><h1>Inside status</h1><div data-testid="articleBody"><p>Full article</p></div></div>'));
   assert.equal(extractArticle(document.querySelector('article'), 'https://x.com/Alice/status/123').url, 'https://x.com/Alice/status/123');
   assert.equal(extractArticle(dom('<div data-testid="twitterArticleReadView"><h1>Loading</h1></div>'), 'https://x.com/i/article/456'), null);
+});
+
+test('current X posts are plain articles with script timestamps and dir=auto text', () => {
+  const document = dom(fs.readFileSync('tests/fixtures/new-x-post.html', 'utf8'));
+  const before = document.body.innerHTML;
+  const record = extractPost(document.querySelector('article'), 'https://x.com/alice/status/10?ref=source');
+  assert.deepEqual({ id: record.id, author: record.author, url: record.url, publishedAt: record.publishedAt }, {
+    id: '10', author: 'alice', url: 'https://x.com/alice/status/10', publishedAt: '2025-12-06T05:46:40.000Z'
+  });
+  assert.equal(record.title, 'Hello new world');
+  assert.equal(record.content.textContent, 'Hello new world');
+  assert.equal(record.content.querySelector('img'), null, 'avatars must not become exported media');
+  assert.equal(document.body.innerHTML, before);
+  assert.equal(extractPost(dom('<article><div data-post-avatar="true"></div></article>').querySelector('article'), 'https://x.com/home'), null);
+});
+
+test('current X posts keep quoted frames as content but never as their identity', () => {
+  const document = dom(fs.readFileSync('tests/fixtures/new-x-post.html', 'utf8'));
+  const quote = `<div data-slot="embedded-tweet-frame" role="link" tabindex="0"><a href="/bob/status/99" tabindex="-1"></a>
+    <article><div><div data-post-avatar="true"><img alt="@bob" src="https://pbs.twimg.com/profile_images/2/bob_normal.jpg"></div>
+    <a href="/bob/status/99">9h</a></div><div dir="auto">Quoted words</div>
+    <div role="group"><div data-engagement-action="like"><button>9</button></div></div></article></div>`;
+  document.querySelector('[role="group"]').parentElement.insertAdjacentHTML('beforebegin', quote);
+  const record = extractPost(document.querySelector('article'), 'https://x.com/alice/status/10');
+  assert.equal(record.id, '10');
+  const markdown = serialize(record);
+  assert.match(markdown, /Quoted words/);
+  assert.match(markdown, /\[9h\]\(https:\/\/x\.com\/bob\/status\/99\)/);
+  assert.doesNotMatch(markdown, /profile_images|bob_normal/);
+  const missing = dom(`<article><div data-slot="embedded-tweet-frame" role="link" tabindex="0"><a href="/bob/status/99"></a><article><div dir="auto">Quoted</div></article></div></article>`);
+  assert.equal(extractPost(missing.querySelector('article'), 'https://x.com/home'), null);
+});
+
+test('current X Article pages expose cover, title, byline and body hooks', () => {
+  const document = dom(fs.readFileSync('tests/fixtures/new-x-article.html', 'utf8'));
+  const before = document.body.innerHTML;
+  const record = extractArticle(document, 'https://x.com/alice/article/42?ref=feed');
+  assert.deepEqual({ id: record.id, author: record.author, url: record.url, publishedAt: record.publishedAt, title: record.title }, {
+    id: '42', author: 'alice', url: 'https://x.com/alice/article/42', publishedAt: '2025-12-06T05:46:40.000Z', title: 'Modern article'
+  });
+  const markdown = serialize(record);
+  assert.match(markdown, /^# Modern article$/m);
+  assert.match(markdown, /url: "https:\/\/x\.com\/alice\/article\/42"/);
+  assert.match(markdown, /## Section/);
+  assert.match(markdown, /\*\*bold\*\*/);
+  assert.match(markdown, /!\[Article cover image\]\(https:\/\/pbs\.twimg\.com\/media\/cover\.jpg\)/);
+  assert.match(markdown, /!\[Photo\]\(https:\/\/example\.com\/photo\.png\)/);
+  assert.equal(markdown.match(/Article cover image/g)?.length, 1);
+  assert.doesNotMatch(markdown, /profile_images|avatar_normal|x-article-body/);
+  assert.equal(document.body.innerHTML, before);
+  const inline = dom(`<article><div dir="auto">Post text</div>${fs.readFileSync('tests/fixtures/new-x-article.html', 'utf8')}</article>`);
+  assert.equal(extractArticle(inline.querySelector('article'), 'https://x.com/alice/status/10'), null);
+  assert.equal(extractArticle(dom('<div data-article-part="body"><style>.x{}</style></div>'), 'https://x.com/alice/article/42'), null);
+});
+
+test('embedded posts become quotes, nested bold collapses and the date comes from the post id', () => {
+  const document = dom(fs.readFileSync('tests/fixtures/new-x-status-article.html', 'utf8'));
+  const record = extractArticle(document.querySelector('article'), 'https://x.com/alice/status/2109604520770548146');
+  assert.equal(record.publishedAt, '2026-10-12T11:18:06.965Z');
+  const markdown = serialize(record);
+  assert.ok(markdown.includes([
+    'Before the embed\\.', '',
+    '> **Bob Builder** [@bob](https://x.com/bob/status/2107671204639465961)', '>',
+    '> First line\\.', '>', '> Second paragraph\\.', '>',
+    '> ![Chart](https://pbs.twimg.com/media/chart.jpg)', '',
+    '- **Medium** to inspect',
+  ].join('\n')), markdown);
+  assert.doesNotMatch(markdown, /profile_images|11K|Acme/);
 });

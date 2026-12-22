@@ -1,24 +1,36 @@
 # post2md
 
-A local-only Chrome extension for downloading loaded X posts, opened Articles and reliably connected loaded threads as Markdown.
+A local-only Chrome extension that saves X posts and Articles to your own favorites, copies them, or downloads them as Markdown.
 
-The original project proposal is preserved in [docs/VISION.md](docs/VISION.md). It describes longer-term goals, not a list of already implemented capabilities; the installation instructions and limits below describe this version.
+The original project proposal is preserved in [docs/VISION.md](docs/VISION.md). It describes longer-term goals, not implemented capabilities.
 
-## Install (no npm or build required)
+## Install
 
-1. Download or clone this repository.
-2. Open `chrome://extensions` in Chrome.
-3. Enable **Developer mode**.
-4. Choose **Load unpacked** and select the repository's **`extension` directory** (not the repository root).
-5. Reload any open X tabs. A **Download Markdown** button appears in supported posts' action areas and opened standalone Articles.
+Requires Node.js 22+ and Chrome 123+.
 
-After updating the files, reload the extension on `chrome://extensions`, then reload X again. This is also required when updating to the opened-Article extraction fix; an already injected button still uses the old scripts until the X tab reloads.
+```sh
+npm ci
+npm run build
+```
+
+Then open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select **`dist/chrome-mv3`**. Reload any open X tabs. After pulling changes, build again and reload both the extension and X.
+
+Versions before 0.2.0 were loaded from `extension/`. That folder no longer exists: remove the old entry and load the new folder.
 
 ## Use
 
-- There is one **Download Markdown** button per supported post or standalone Article. No separate thread button or mode selection is needed.
-- On click, the extension automatically prioritizes the full opened **Article**, then a reliably connected **loaded thread** on the selected status detail, otherwise the **individual post**. Threads include same-author posts only when explicit reply ancestry connects them; ambiguous or single-post cases fall back to the individual post. Load more connected replies and click the same button again to include them.
-- Downloads use the title as a sanitized `.md` filename. The local status message means a browser download was **requested**, not proof that a file was saved. Check Chrome's downloads and any save prompt.
+Every supported post and opened Article offers three actions:
+
+| Action | Result |
+| --- | --- |
+| **Add to favorites** (star) | Keeps the complete Markdown document in this browser. Press again to remove it. |
+| **Copy Markdown** | Puts the document on the clipboard. |
+| **Download Markdown** | Requests a `.md` file named after the title. |
+
+- In the current X design, the actions are inside a post's **⋯ (More)** menu. On opened Articles they also appear under the title. Legacy layouts show them in the action bar.
+- Click the extension icon to open the **favorites side panel**: search by title, author or text, then copy, download or remove. Removing offers **Undo**.
+- Each action captures the opened **Article** first, then a reliably connected **loaded thread**, otherwise the **individual post**.
+- A favorite is a snapshot: it does not change if the original is edited or deleted. Uninstalling the extension deletes all favorites.
 
 ## Output and limits
 
@@ -44,29 +56,39 @@ Honest limits:
 
 - Only content currently present in the DOM is exported. This does not fetch or scroll to load a whole thread.
 - Articles must be **opened in full**, not just shown as preview cards.
-- Strict ancestry can yield only the selected post. Some layouts may have no usable download action area.
+- Strict ancestry can yield only the selected post. The current redesign no longer exposes explicit reply ancestry in the DOM, so a conversation usually exports the selected post instead of a guessed thread.
+- Some layouts may have no usable download action area.
 - Images, video and other media are **remote links**, not binary downloads or offline copies. Expiring/protected media URLs may stop working.
 - Authentication, private accounts, restricted or deleted content are not bypassed.
 - X selectors are fragile and may change. The fixtures and tests are not live authenticated X verification; signed-in browser compatibility remains unverified.
 
-## Privacy and architecture
+## Privacy and permissions
 
-No secrets, API keys, OAuth, third-party extraction servers or API calls. No privileged Chrome permissions or extra `host_permissions`. Static Manifest V3 content scripts match HTTPS X/Twitter domains (including www/mobile variants), running in Chrome's default isolated world. Unsupported host redirects may need a tab reload.
+No accounts, API keys, servers, analytics or network requests. The side panel does not load remote images, and its font is bundled.
 
-Classic scripts load in order: `markdown.js`, `extract.js`, `content.js`, plus scoped `content.css`. There is no service worker, popup or bundler. Buttons use the live DOM on click, so recycled feed nodes do not retain a captured post. A coalesced observer discovers candidates without eagerly converting their content. Downloads use a UTF-8 Markdown Blob and a temporary anchor, then release the object URL after a delay—no `chrome.downloads` permission. The extension itself makes no network requests; opening exported remote media links is separate.
+- `storage`, `unlimitedStorage`: keep favorites in this browser. They are not synced.
+- `sidePanel`: show the favorites panel.
+- Content scripts run only on HTTPS X/Twitter domains.
+
+## Architecture
+
+| Path | Responsibility |
+| --- | --- |
+| `src/core/` | DOM extraction, Markdown serialization and `capture()`, which turns a page into a storable clip. No browser APIs. |
+| `src/library/` | Favorites storage, search and presentation helpers. |
+| `src/platform/` | File downloads. |
+| `src/entrypoints/x.content/` | Controls injected into X. Page selectors live in `selectors.ts` and `core/extract.ts`. |
+| `src/entrypoints/sidepanel/` | React favorites panel. |
+
+Each favorite has its own storage key, so several tabs can save at once. Controls read the live page when pressed, because X recycles feed nodes.
 
 ## Development
 
-Node.js with npm is required only for development:
-
 ```sh
-npm ci
-npm test
-npm run check
+npm run dev    # browser with live reload
+npm test       # vitest
+npm run check  # TypeScript
+npm run zip    # store package
 ```
 
-Tests use Node's test runner and linkedom. The content-script integration suite loads the real classic scripts in a VM with simulated X location and browser download/timer boundaries. It interacts with DOM buttons and checks files, metadata, retry feedback and dynamic/recycled content.
-
-`tests/fixtures/opened-article.html` contains reduced user-supplied structural fragments, not the full capture or a live-X snapshot. Its regression covers native timestamp anchors, a nested Article title, linked cover/media and a DraftJS body with embedded posts. Embedded posts and preview cards must not supply the owning Article's identity, title or publication time.
-
-For a manual local demo, serve this repository root with any static HTTP server and open `http://localhost:<port>/tests/fixtures/demo.html`. The fixture loads scripts directly from `../../extension/`; no build is needed. Its demo-only adapter supplies an X `pageURL` to extractors while `history.replaceState` keeps the real origin localhost. It changes the path to `/alice/status/10`; revisit the original fixture URL to reload. This does not expand the production host allowlist. Remote media URLs in the fixture are illustrative, not bundled assets. This demo is not evidence of authenticated live X behavior.
+Fixtures in `tests/fixtures/` are minimized fragments of legacy and current X markup, not authenticated live-X proof. X changes its markup often, so check a real page after touching selectors.
