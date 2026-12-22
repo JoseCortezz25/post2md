@@ -1,10 +1,10 @@
-const { test } = require('node:test');
-const vm = require('node:vm');
-const fs = require('node:fs');
-const assert = require('node:assert/strict');
-const { parseHTML } = require('linkedom');
-const { extractPost, extractArticle, extractThread } = require('../extension/extract.js');
-const { serialize } = require('../extension/markdown.js');
+// @ts-nocheck -- fixtures are parsed with linkedom, whose DOM types do not match lib.dom.
+import { test } from 'vitest';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { parseHTML } from 'linkedom';
+import { extractPost, extractArticle, extractThread } from '../src/core/extract';
+import { serialize } from '../src/core/markdown';
 const dom = (html) => parseHTML(`<html><body>${html}</body></html>`).document;
 const tweet = (id, author = 'Alice', extra = '', attrs = '') => `<article data-testid="tweet" ${attrs}>
   <div data-testid="Tweet-User-Avatar"><img src="avatar.jpg"></div>
@@ -201,12 +201,6 @@ test('S5 native anchors preserve explicitly connected loaded-thread extraction',
   assert.equal(document.body.innerHTML, before);
 });
 
-test('classic browser script extends the existing namespace without CommonJS', () => {
-  const context = { Post2md: { existing: true }, URL };
-  vm.runInNewContext(fs.readFileSync(require.resolve('../extension/extract.js'), 'utf8'), context);
-  assert.equal(context.Post2md.existing, true);
-  for (const name of ['extractPost', 'extractArticle', 'extractThread']) assert.equal(typeof context.Post2md[name], 'function');
-});
 
 test('standalone rich text can be extracted from a document on an article route', () => {
   const document = dom('<h1>Article</h1><div data-testid="twitterArticleRichTextView"><p>Loaded body</p></div>');
@@ -279,4 +273,19 @@ test('current X Article pages expose cover, title, byline and body hooks', () =>
   const inline = dom(`<article><div dir="auto">Post text</div>${fs.readFileSync('tests/fixtures/new-x-article.html', 'utf8')}</article>`);
   assert.equal(extractArticle(inline.querySelector('article'), 'https://x.com/alice/status/10'), null);
   assert.equal(extractArticle(dom('<div data-article-part="body"><style>.x{}</style></div>'), 'https://x.com/alice/article/42'), null);
+});
+
+test('embedded posts become quotes, nested bold collapses and the date comes from the post id', () => {
+  const document = dom(fs.readFileSync('tests/fixtures/new-x-status-article.html', 'utf8'));
+  const record = extractArticle(document.querySelector('article'), 'https://x.com/alice/status/2109604520770548146');
+  assert.equal(record.publishedAt, '2026-10-12T11:18:06.965Z');
+  const markdown = serialize(record);
+  assert.ok(markdown.includes([
+    'Before the embed\\.', '',
+    '> **Bob Builder** [@bob](https://x.com/bob/status/2107671204639465961)', '>',
+    '> First line\\.', '>', '> Second paragraph\\.', '>',
+    '> ![Chart](https://pbs.twimg.com/media/chart.jpg)', '',
+    '- **Medium** to inspect',
+  ].join('\n')), markdown);
+  assert.doesNotMatch(markdown, /profile_images|11K|Acme/);
 });

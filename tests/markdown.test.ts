@@ -1,9 +1,8 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const { parseHTML } = require('linkedom');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const { toMarkdown, serialize, filename } = require('../extension/markdown.js');
+// @ts-nocheck -- fixtures are parsed with linkedom, whose DOM types do not match lib.dom.
+import { test } from 'vitest';
+import assert from 'node:assert/strict';
+import { parseHTML } from 'linkedom';
+import { toMarkdown, serialize, filename } from '../src/core/markdown';
 const element = html => parseHTML(`<html><body><main>${html}</main></body></html>`).document.querySelector('main');
 
 test('preserves semantic headings, paragraphs, inline formatting and source order', () => {
@@ -83,13 +82,6 @@ test('uses safe portable Unicode filenames, reserved-name protection and a fallb
   assert.ok(Buffer.byteLength(filename('😀'.repeat(200))) < 255);
 });
 
-test('classic browser script preserves the shared namespace and exposes all three functions', () => {
-  const context = vm.createContext({ Post2md: { sentinel: true }, URL });
-  vm.runInContext(fs.readFileSync(require.resolve('../extension/markdown.js'), 'utf8'), context);
-  assert.equal(context.Post2md.sentinel, true);
-  for (const name of ['toMarkdown', 'serialize', 'filename']) assert.equal(typeof context.Post2md[name], 'function');
-  assert.equal(context.Post2md.toMarkdown(element('<p>Browser</p>')), 'Browser');
-});
 
 test('keeps fenced code inside its enclosing quote or list', () => {
   assert.equal(toMarkdown(element('<blockquote><pre>a\nb</pre></blockquote><ul><li><pre>x\ny</pre></li></ul>')),
