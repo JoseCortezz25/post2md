@@ -1,3 +1,11 @@
 node_modules/
 artifacts/
 *.zip
+
+# Extension signing key and packages: never publish
+*.pem
+*.crx
+
+# WXT
+.wxt/
+dist/
