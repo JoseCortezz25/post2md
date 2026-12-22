@@ -1,9 +1,20 @@
-'use strict';
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const { parseHTML } = require('linkedom');
+// @ts-nocheck -- fixtures are parsed with linkedom, whose DOM types do not match lib.dom.
+import { afterEach, beforeEach, test, vi } from 'vitest';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { parseHTML } from 'linkedom';
+import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { manifest } from '../manifest';
+import { listFavorites } from '../src/library/favorites';
+import { mountControls } from '../src/entrypoints/x.content/controls';
+
+const RealURL = URL;
+let unmount;
+beforeEach(() => {
+  fakeBrowser.reset();
+  fakeBrowser.storage.local.getKeys = async () => Object.keys(await fakeBrowser.storage.local.get(null));
+});
+afterEach(() => { unmount?.(); unmount = undefined; vi.unstubAllGlobals(); });
 
 const post = (id = '10', text = 'Hello world', parent = '') => `<article data-testid="tweet" ${parent ? `data-in-reply-to-status-id="${parent}"` : ''}><a href="/alice/status/${id}"><time datetime="2026-01-01T12:00:00Z">Date</time></a><div data-testid="tweetText">${text}</div><div role="group"><button>Reply</button></div></article>`;
 const article = '<section data-testid="twitterArticleReadView"><h1>Rich article</h1><div data-testid="articleBody"><h2>Details</h2><p>Long content <strong>bold</strong></p><ul><li>First</li></ul><img src="https://example.com/photo.png" alt="Photo"><pre><code>let x = 1;</code></pre></div></section>';
@@ -12,18 +23,26 @@ function browser(html = post(), path = '/alice/status/10') {
   const downloads = [], blobs = [], revoked = [], timers = [];
   let nextTimerId = 0;
   const location = { href: `https://x.com${path}` };
-  const URLStub = class extends URL {};
+  const URLStub = class extends RealURL {};
   URLStub.createObjectURL = blob => { blobs.push(blob); return 'blob:test'; };
   URLStub.revokeObjectURL = url => revoked.push(url);
-  const context = vm.createContext({ document: window.document, location, URL: URLStub, Blob,
-    MutationObserver: window.MutationObserver,
-    setTimeout(fn, delay) { const id = ++nextTimerId; timers.push({ id, fn, delay }); return id; },
-    clearTimeout(id) { const index = timers.findIndex(timer => timer.id === id); if (index !== -1) timers.splice(index, 1); } });
+  const copied = [];
+  unmount?.();
+  vi.stubGlobal('document', window.document);
+  // linkedom events stop at the document, so it stands in for the window.
+  vi.stubGlobal('window', window.document);
+  vi.stubGlobal('location', location);
+  vi.stubGlobal('URL', URLStub);
+  vi.stubGlobal('MutationObserver', window.MutationObserver);
+  vi.stubGlobal('KeyboardEvent', undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText: async text => { copied.push(text); } } });
+  vi.stubGlobal('setTimeout', (fn, delay) => { const id = ++nextTimerId; timers.push({ id, fn, delay }); return id; });
+  vi.stubGlobal('clearTimeout', id => { const index = timers.findIndex(timer => timer.id === id); if (index !== -1) timers.splice(index, 1); });
   window.document.addEventListener('click', event => {
     if (event.target.matches('a[download]')) { downloads.push({ filename: event.target.getAttribute('download'), href: event.target.href }); event.preventDefault(); }
   });
-  for (const name of ['markdown', 'extract', 'content']) vm.runInContext(fs.readFileSync(`extension/${name}.js`, 'utf8'), context);
-  return { document: window.document, window, downloads, blobs, revoked, location, URLStub,
+  unmount = mountControls();
+  return { document: window.document, window, downloads, blobs, copied, revoked, location, URLStub,
     async flush() { await new Promise(resolve => setImmediate(resolve)); const pending = timers.splice(0); for (const timer of pending) if (timer.delay < 1000) timer.fn(); else timers.push(timer); await new Promise(resolve => setImmediate(resolve)); },
     advance(ms) {
       while (timers.some(timer => timer.delay <= ms)) {
@@ -43,7 +62,7 @@ function click(b, button) {
   button.dispatchEvent(event);
   assert.equal(event.defaultPrevented, true, 'click must not navigate the X card');
 }
-const buttons = b => [...b.document.querySelectorAll('button[data-post2md]')];
+const buttons = b => [...b.document.querySelectorAll('[data-post2md] button[data-action="download"]')];
 
 test('success and error toasts disappear after four seconds without changing downloads', () => {
   for (const failure of [false, true]) {
@@ -108,7 +127,7 @@ test('post button requests a Markdown download and delays URL cleanup', async ()
   assert.equal(buttons(b).length, 1, 'one automatic download button per post');
   const button = buttons(b).find(node => node.getAttribute('aria-label') === 'Download Markdown');
   assert.ok(button);
-  assert.equal(button.parentElement.getAttribute('role'), 'group');
+  assert.equal(button.parentElement.parentElement.getAttribute('role'), 'group');
   assert.equal(button.closest('a'), null);
   click(b, button);
   assert.equal(b.blobs.length, 1);
@@ -252,7 +271,7 @@ test('S5 supplied opened Article downloads owning Markdown through its DOM butto
   const html = fs.readFileSync('tests/fixtures/opened-article.html', 'utf8');
   const b = browser(html, '/0xMovez/status/2109604520770548146');
   const view = b.document.querySelector('[data-testid="twitterArticleReadView"]');
-  const button = [...view.querySelectorAll('button[data-post2md]')].find(node =>
+  const button = [...view.querySelectorAll('[data-post2md] button')].find(node =>
     node.getAttribute('aria-label') === 'Download Markdown' && node.closest('[data-testid="tweet"]') === view.parentElement);
   assert.ok(button, 'the opened Article must receive a live download control');
   click(b, button);
@@ -306,21 +325,10 @@ test('S5 native timestamp anchors select the owning loaded thread without quote 
   }
 });
 
-test('manifest credits Alfonso Chavarro as the extension author', () => {
-  const manifest = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8'));
+test('manifest credits the author and asks only for storage and the side panel', () => {
   assert.equal(manifest.author, 'Alfonso Chavarro');
-});
-
-test('manifest is least privilege and loads classic scripts in contract order', () => {
-  const manifest = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8'));
-  assert.equal(manifest.manifest_version, 3);
-  for (const key of ['permissions', 'host_permissions', 'background', 'action']) assert.equal(manifest[key], undefined);
-  assert.equal(manifest.content_scripts.length, 1);
-  const script = manifest.content_scripts[0];
-  assert.deepEqual(script.js, ['markdown.js', 'extract.js', 'content.js']);
-  assert.ok(!script.world || script.world === 'ISOLATED');
-  assert.deepEqual([...script.matches].sort(), ['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com'].map(host => `https://${host}/*`).sort());
-  for (const path of [...script.js, ...script.css]) assert.ok(fs.existsSync(`extension/${path}`));
+  assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'sidePanel']);
+  assert.equal(manifest.host_permissions, undefined);
 });
 
 test('current X posts expose one download entry inside the More menu', async () => {
@@ -334,12 +342,13 @@ test('current X posts expose one download entry inside the More menu', async () 
   const trigger = b.document.querySelector('[aria-label="More"]');
   trigger.setAttribute('aria-expanded', 'true');
   await b.flush(); await b.flush();
-  const item = b.document.querySelector('[data-post2md="menu"]');
+  const item = b.document.querySelector('[data-post2md="menu"] [data-action="download"]');
   assert.ok(item, 'the expanded More menu receives the download entry');
   assert.equal(item.getAttribute('role'), 'menuitem');
   assert.equal(item.getAttribute('data-slot'), 'xds-menu-item');
   assert.equal(item.textContent, 'Download Markdown');
   assert.ok(item.querySelector('svg'));
+  assert.deepEqual([...item.parentElement.children].map(node => node.textContent), ['Add to favorites', 'Copy Markdown', 'Download Markdown']);
   assert.equal(b.document.querySelectorAll('[data-post2md="menu"]').length, 1);
   click(b, item);
   assert.equal(b.downloads.length, 1);
@@ -371,4 +380,142 @@ test('current X Article pages receive one control in the byline and export the a
   await b.flush();
   assert.equal(buttons(b).length, 0);
   b.cleanup();
+});
+
+const action = (b, name, index = 0) => b.document.querySelectorAll(`[data-post2md] [data-action="${name}"]`)[index];
+
+test('copy writes the same document that download would save', async () => {
+  const b = browser();
+  click(b, action(b, 'copy'));
+  await b.flush();
+  assert.equal(b.copied.length, 1);
+  assert.match(b.copied[0], /^---\ngenerated_at: ".*Z"\ntitle: "Hello world"/);
+  assert.equal(b.downloads.length, 0);
+  assert.equal(b.document.querySelector('[role="status"]').textContent, 'Markdown copied.');
+});
+
+test('a rejected clipboard reports the failure', async () => {
+  const b = browser();
+  navigator.clipboard.writeText = async () => { throw new Error('Document is not focused.'); };
+  click(b, action(b, 'copy'));
+  await b.flush();
+  assert.match(b.document.querySelector('[role="status"]').textContent, /Could not copy Markdown: Document is not focused\. You can retry\./);
+});
+
+test('favorite stores the complete article and toggles back off', async () => {
+  const b = browser(article, '/i/article/42');
+  await b.flush();
+  click(b, action(b, 'favorite'));
+  await b.flush();
+  const [favorite] = await listFavorites();
+  assert.equal(favorite.id, '42');
+  assert.equal(favorite.kind, 'article');
+  assert.equal(favorite.title, 'Rich article');
+  assert.equal(favorite.excerpt, 'Details Long content bold First');
+  assert.match(favorite.markdown, /## Details/);
+  assert.equal(action(b, 'favorite').getAttribute('aria-label'), 'Remove from favorites');
+  assert.equal(action(b, 'favorite').hasAttribute('data-saved'), true);
+  click(b, action(b, 'favorite'));
+  await b.flush();
+  assert.deepEqual(await listFavorites(), []);
+  assert.equal(action(b, 'favorite').getAttribute('aria-label'), 'Add to favorites');
+});
+
+test('saved state is restored on load and follows recycled posts', async () => {
+  await fakeBrowser.storage.local.set({ 'favorite:11': { id: '11' }, unrelated: 1 });
+  const b = browser(post() + post('11', 'Second'));
+  await b.flush();
+  const labels = () => [0, 1].map(index => action(b, 'favorite', index).getAttribute('aria-label'));
+  assert.deepEqual(labels(), ['Add to favorites', 'Remove from favorites']);
+  b.document.querySelector('a').setAttribute('href', '/alice/status/11');
+  b.document.querySelectorAll('article')[1].querySelector('a').setAttribute('href', '/alice/status/12');
+  await b.flush(); await b.flush();
+  assert.deepEqual(labels(), ['Remove from favorites', 'Add to favorites']);
+});
+
+test('unmounting removes every injected node', () => {
+  const b = browser();
+  click(b, action(b, 'download'));
+  unmount();
+  unmount = undefined;
+  assert.equal(b.document.querySelectorAll('[data-post2md]').length, 0);
+});
+
+const label = (b, index = 0) => action(b, 'favorite', index).getAttribute('aria-label');
+async function press(b, index = 0) { click(b, action(b, 'favorite', index)); await b.flush(); await b.flush(); }
+
+test('the star of a thread reply belongs to that reply, not to the first post', async () => {
+  const b = browser(post() + post('11', 'Second post', '10'), '/alice/status/11');
+  await b.flush();
+  await press(b, 1);
+  const [favorite] = await listFavorites();
+  assert.equal(favorite.id, '11');
+  assert.equal(favorite.kind, 'thread');
+  assert.deepEqual([label(b, 0), label(b, 1)], ['Add to favorites', 'Remove from favorites']);
+  await press(b, 1);
+  assert.deepEqual(await listFavorites(), []);
+});
+
+test('a reply saved alone is removed even when its thread is loaded', async () => {
+  await fakeBrowser.storage.local.set({ 'favorite:11': { id: '11', savedAt: '' } });
+  const b = browser(post() + post('11', 'Second post', '10'), '/alice/status/11');
+  await b.flush();
+  await press(b, 1);
+  assert.deepEqual(await listFavorites(), []);
+});
+
+test('an Article opened inside a post toggles with the star of that post', async () => {
+  const b = browser(post().replace('<div role="group">', `${article}<div role="group">`), '/i/article/42');
+  await b.flush();
+  await press(b);
+  assert.equal((await listFavorites())[0].title, 'Rich article');
+  assert.equal(label(b), 'Remove from favorites');
+  await press(b);
+  assert.deepEqual(await listFavorites(), []);
+});
+
+test('removing does not need the content to still be on the page', async () => {
+  const b = browser();
+  await b.flush();
+  await press(b);
+  b.document.querySelector('[data-testid="tweetText"]').remove();
+  await press(b);
+  assert.deepEqual(await listFavorites(), []);
+});
+
+test('a detached and reattached post keeps a live star', async () => {
+  const b = browser();
+  await b.flush();
+  const tweet = b.document.querySelector('article');
+  tweet.remove();
+  await b.flush(); await b.flush();
+  b.document.querySelector('main').append(tweet);
+  await b.flush(); await b.flush();
+  await press(b);
+  assert.equal(label(b), 'Remove from favorites');
+});
+
+test('an early or repeated press never saves over an existing favorite', async () => {
+  await fakeBrowser.storage.local.set({ 'favorite:10': { id: '10', savedAt: 'original' } });
+  const b = browser();
+  click(b, action(b, 'favorite'));
+  click(b, action(b, 'favorite'));
+  await b.flush(); await b.flush();
+  assert.deepEqual(await listFavorites(), []);
+});
+
+const statusArticle = () => fs.readFileSync('tests/fixtures/new-x-status-article.html', 'utf8');
+
+test('an Article opened on a status page shows its actions in the byline', async () => {
+  const b = browser(statusArticle(), '/alice/status/2109604520770548146');
+  assert.equal(buttons(b).length, 1);
+  assert.ok(buttons(b)[0].closest('[data-article-part="byline"]'));
+  await b.flush();
+  await press(b);
+  const [favorite] = await listFavorites();
+  assert.equal(favorite.id, '2109604520770548146');
+  assert.equal(favorite.title, 'Status article');
+  assert.equal(label(b), 'Remove from favorites');
+  const preview = browser(statusArticle().replace('data-article-part="body"', ''), '/home');
+  assert.equal(buttons(preview).length, 0, 'an unopened Article offers no byline actions');
 });
