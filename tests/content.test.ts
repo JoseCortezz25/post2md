@@ -495,13 +495,36 @@ test('a detached and reattached post keeps a live star', async () => {
   assert.equal(label(b), 'Remove from favorites');
 });
 
-test('an early or repeated press never saves over an existing favorite', async () => {
-  await fakeBrowser.storage.local.set({ 'favorite:10': { id: '10', savedAt: 'original' } });
+test('an early or repeated press neither replaces nor removes an existing favorite', async () => {
+  const original = { id: '10', savedAt: 'original' };
+  await fakeBrowser.storage.local.set({ 'favorite:10': original });
   const b = browser();
   click(b, action(b, 'favorite'));
   click(b, action(b, 'favorite'));
   await b.flush(); await b.flush();
+  assert.deepEqual(await listFavorites(), [original]);
+  assert.equal(b.document.querySelector('[role="status"]').textContent, 'Already in favorites.');
+  assert.equal(label(b), 'Remove from favorites');
+});
+
+test('a failed read of favorites is retried and never overwrites a saved copy', async () => {
+  const original = { id: '10', savedAt: 'original' };
+  await fakeBrowser.storage.local.set({ 'favorite:10': original });
+  const read = fakeBrowser.storage.local.getKeys;
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  fakeBrowser.storage.local.getKeys = async () => { throw new Error('Storage is busy.'); };
+  const b = browser();
+  await b.flush();
+  await press(b);
+  assert.match(b.document.querySelector('[role="status"]').textContent, /Could not update favorites: Storage is busy\. You can retry\./);
+  assert.deepEqual(await listFavorites(), [original]);
+  fakeBrowser.storage.local.getKeys = read;
+  await press(b);
+  assert.deepEqual(await listFavorites(), [original]);
+  assert.equal(label(b), 'Remove from favorites');
+  await press(b);
   assert.deepEqual(await listFavorites(), []);
+  log.mockRestore();
 });
 
 const statusArticle = () => fs.readFileSync('tests/fixtures/new-x-status-article.html', 'utf8');

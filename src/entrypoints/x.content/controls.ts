@@ -59,11 +59,15 @@ export function mountControls(): () => void {
     const id = source.id();
     if (id && updating.has(id)) return;
     if (id) updating.add(id);
+    const shownAsSaved = Boolean(id && saved.has(id));
     try {
-      await loaded;
+      // Without knowing what is saved, adding could replace an older copy.
+      await loaded.catch(() => (loaded = loadSaved()));
       // The feed may have reused this node for another post while loading.
       if (source.id() !== id) throw new Error('The page changed.');
-      if (id && saved.has(id)) {
+      if (id && saved.has(id) && !shownAsSaved) {
+        feedback('Already in favorites.');
+      } else if (id && saved.has(id)) {
         await removeFavorite(id);
         saved.delete(id);
         feedback('Removed from favorites.');
@@ -316,10 +320,12 @@ export function mountControls(): () => void {
     for (const id of removed) { saved.delete(id); removedEarly.add(id); }
     paintToggles();
   });
-  const loaded = listFavoriteIds().then(ids => {
-    for (const id of ids) if (!removedEarly.has(id)) saved.add(id);
+  const loadSaved = async () => {
+    for (const id of await listFavoriteIds()) if (!removedEarly.has(id)) saved.add(id);
     paintToggles();
-  }).catch(error => console.error('post2md: favorites are unavailable', error));
+  };
+  let loaded = loadSaved();
+  loaded.catch(error => console.error('post2md: favorites are unavailable', error));
 
   return () => {
     clearTimeout(scheduled);

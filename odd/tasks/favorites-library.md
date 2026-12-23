@@ -34,3 +34,4 @@ Objective: turn post2md into a WXT + React + TypeScript extension with favorites
 - X hydrates its server-rendered page 2-4 s after load, and React swallows clicks at the document meanwhile. Presses are captured on `window`; 5/5 immediate presses then worked (0/5 before). The test DOM cannot reproduce this ordering.
 - The side panel was checked in Chromium only: Ego blocks agents from extension pages.
 - 77/77 tests.
+- 2026-12-22, user approved fixing the review follow-up in PR #4: a failed or pending first read of favorites no longer lets a press replace or remove a saved copy. 78/78 tests.
